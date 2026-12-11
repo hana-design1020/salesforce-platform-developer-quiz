@@ -49,7 +49,7 @@
       return { label: label?.[1] ?? label?.[2] ?? String.fromCharCode(65 + index), body: label ? block.slice(label[0].length) : block.replace(/^[-*+][ \t]+/, '') };
     });
     const preview = stripMarkdown(stem || choices[0]?.body || raw);
-    const searchable = `${question.id} ${number(question.id)} Q.${number(question.id)} ${categories[question.category].name} ${raw} ${question.explanation}`;
+    const searchable = `${question.id} ${number(question.id)} Q.${number(question.id)} ${categories[question.category].name} ${raw} ${question.explanation} ${question.detail ?? ''}`;
     return { ...question, stem, choices, preview, searchable: normalize(searchable) };
   });
   const byId = new Map(questions.map(question => [question.id, question]));
@@ -351,6 +351,7 @@
     }
     if (result !== 'seen') panel.append(element('h3', '', '解説'));
     panel.append(element('p', '', question.explanation));
+    if (question.detail) panel.append(element('p', 'explanation-detail', question.detail));
     if (question.diagram) panel.append(diagram(question));
     const source = element('a', 'official-source');
     source.href = question.link || `https://trailhead.salesforce.com/content/learn/modules/platform-developer-i-certification-prep-${categories[question.category].source}`;

@@ -148,6 +148,7 @@ label.choice-row:has(input:not(:disabled)):hover { border-color: #a9c2ff; backgr
 .answer-summary { margin-top: .35rem; font-size: .88rem; color: var(--muted); font-weight: 650; }
 .feedback h3 { margin: .85rem 0 .25rem; font-size: .91rem; }
 .feedback p { line-height: 1.8; overflow-wrap: anywhere; }
+.feedback .explanation-detail { margin-top: .6rem; }
 .official-source { display: inline-flex; gap: .35rem; align-items: center; margin-top: .85rem; font-size: .88rem; font-weight: 650; text-underline-offset: .16em; }
 .diagram { margin-top: .88rem; background: white; border: 1px solid #d9e4f6; padding: .7rem .8rem .8rem; border-radius: 10px; }
 .diagram figcaption { font-size: .83rem; color: var(--muted); font-weight: 700; margin-bottom: .52rem; }
