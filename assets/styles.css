@@ -110,11 +110,11 @@ a { color: var(--blue-dark); }
 label.choice-row { cursor: pointer; }
 label.choice-row:has(input:not(:disabled)):hover { border-color: #a9c2ff; background: #f7faff; }
 .choice-row:focus-within { outline: 3px solid #8db1ff; outline-offset: 2px; }
-.choice-row:has(input:checked:not(:disabled)) { border-color: #8eb2ff; background: #edf4ff; }
+.choice-row:has(input:checked:not(:disabled)), .choice-row.is-selected { border-color: #8eb2ff; background: #edf4ff; }
 .choice-row.is-correct { border-color: #a1d8c4; background: #edf9f3; }
 .choice-row.is-incorrect { border-color: #ebb6bd; background: #fff2f3; }
 .choice-marker { display: grid; place-items: center; min-width: 29px; width: max-content; min-height: 29px; align-self: start; border-radius: 7px; background: #eef2f8; color: #475978; font-size: .83rem; padding: 0 4px; font-weight: 700; line-height: 1.3; }
-.choice-row:has(input:checked:not(:disabled)) .choice-marker { color: #fff; background: var(--blue); }
+.choice-row:has(input:checked:not(:disabled)) .choice-marker, .choice-row.is-selected .choice-marker { color: #fff; background: var(--blue); }
 .choice-row.is-correct .choice-marker { color: #fff; background: #187457; }
 .choice-row.is-incorrect .choice-marker { color: #fff; background: #a73e50; }
 .choice-text { min-width: 0; align-self: center; }

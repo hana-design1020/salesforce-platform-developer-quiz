@@ -341,6 +341,10 @@
     const title = element('h3', 'result-label');
     title.append(icon(result === 'correct' ? 'check' : result === 'wrong' ? 'close' : 'tip'), result === 'correct' ? '正解' : result === 'wrong' ? '不正解' : '解説');
     panel.append(title);
+    if (question.status === 'review' && state.selection.size) {
+      const selectedLabels = question.choices.filter((_, index) => state.selection.has(index + 1)).map(choice => choice.label);
+      panel.append(element('div', 'answer-summary', `選んだ選択肢 ${selectedLabels.join('・')}`));
+    }
     if (question.answers.length) {
       const labels = question.answers.map(position => question.choices[position - 1].label);
       panel.append(element('div', 'answer-summary', `${question.status === 'review' ? '原文で該当する候補' : '正解の選択肢'} ${labels.join('・')}`));
@@ -363,7 +367,8 @@
     const position = deck.indexOf(state.id);
     const question = byId.get(state.id);
     const gradeable = !question.status && question.answers.length > 0;
-    const multi = question.answers.length > 1;
+    const selectable = question.choices.length > 0 && question.status !== 'reference';
+    const multi = !gradeable || question.answers.length > 1;
     const card = element('article', 'panel question-card');
     const head = element('header', 'question-head');
     const meta = element('div', 'question-meta');
@@ -396,19 +401,20 @@
 
     function updateSelection() {
       submit.disabled = gradeable && state.selection.size !== question.answers.length;
-      count.textContent = gradeable ? `${state.selection.size} / ${question.answers.length} 選択` : '';
+      if (gradeable) count.textContent = `${state.selection.size} / ${question.answers.length} 選択`;
+      else if (selectable) count.textContent = `${state.selection.size} 件選択`;
     }
     updateSelection();
 
     if (question.choices.length) {
-      const field = element(gradeable ? 'fieldset' : 'div', 'choice-area');
-      const caption = gradeable ? (multi ? `${question.answers.length}つ選択` : '1つ選択') : '選択肢';
-      field.append(element(gradeable ? 'legend' : 'p', 'choice-caption', caption));
+      const field = element(selectable ? 'fieldset' : 'div', 'choice-area');
+      const caption = gradeable ? `${question.answers.length}つ選択` : selectable ? '選択肢を選ぶ' : '選択肢';
+      field.append(element(selectable ? 'legend' : 'p', 'choice-caption', caption));
       const list = element('div', 'choice-list');
       question.choices.forEach(({ label, body }, index) => {
         const option = index + 1;
-        const row = element(gradeable ? 'label' : 'div', 'choice-row');
-        if (gradeable) {
+        const row = element(selectable ? 'label' : 'div', 'choice-row');
+        if (selectable) {
           const input = element('input', 'sr-only');
           input.name = 'choice';
           input.type = multi ? 'checkbox' : 'radio';
@@ -434,6 +440,8 @@
             outcome.append(icon(correct ? 'check' : 'close'), element('span', '', correct ? '正解' : '選択済み'));
             row.append(outcome);
           }
+        } else if (state.result && state.selection.has(option)) {
+          row.classList.add('is-selected');
         }
         list.append(row);
       });
@@ -443,7 +451,7 @@
 
     if (state.result) {
       card.append(feedback(question));
-      if (gradeable) actions.append(makeButton('もう一度解く', () => {
+      if (selectable) actions.append(makeButton('もう一度解く', () => {
         setQuestion(question.id);
         render();
         focusTitle(undefined, true);
