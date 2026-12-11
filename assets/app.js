@@ -341,7 +341,7 @@
     const title = element('h3', 'result-label');
     title.append(icon(result === 'correct' ? 'check' : result === 'wrong' ? 'close' : 'tip'), result === 'correct' ? '正解' : result === 'wrong' ? '不正解' : '解説');
     panel.append(title);
-    if (question.status === 'review' && state.selection.size) {
+    if (result === 'seen' && state.selection.size) {
       const selectedLabels = question.choices.filter((_, index) => state.selection.has(index + 1)).map(choice => choice.label);
       panel.append(element('div', 'answer-summary', `選んだ選択肢 ${selectedLabels.join('・')}`));
     }
@@ -367,7 +367,7 @@
     const position = deck.indexOf(state.id);
     const question = byId.get(state.id);
     const gradeable = !question.status && question.answers.length > 0;
-    const selectable = question.choices.length > 0 && question.status !== 'reference';
+    const selectable = question.choices.length > 0;
     const multi = !gradeable || question.answers.length > 1;
     const card = element('article', 'panel question-card');
     const head = element('header', 'question-head');
