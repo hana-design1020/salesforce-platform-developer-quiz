@@ -49,7 +49,7 @@
       return { label: label?.[1] ?? label?.[2] ?? String.fromCharCode(65 + index), body: label ? block.slice(label[0].length) : block.replace(/^[-*+][ \t]+/, '') };
     });
     const preview = stripMarkdown(stem || choices[0]?.body || raw);
-    const searchable = `${question.id} ${number(question.id)} Q.${number(question.id)} ${categories[question.category].name} ${raw} ${question.explanation} ${question.detail ?? ''}`;
+    const searchable = `${question.id} ${number(question.id)} Q.${number(question.id)} ${categories[question.category].name} ${raw} ${question.explanation} ${question.detail ?? ''} ${question.takeaway ?? ''}`;
     return { ...question, stem, choices, preview, searchable: normalize(searchable) };
   });
   const byId = new Map(questions.map(question => [question.id, question]));
@@ -337,6 +337,7 @@
 
   function feedback(question) {
     const { result } = state;
+    const lesson = question.lesson ?? {};
     const panel = element('section', `feedback ${result === 'correct' ? 'is-right' : result === 'wrong' ? 'is-wrong' : ''}`);
     const title = element('h3', 'result-label');
     title.append(icon(result === 'correct' ? 'check' : result === 'wrong' ? 'close' : 'tip'), result === 'correct' ? '正解' : result === 'wrong' ? '不正解' : '解説');
@@ -348,18 +349,123 @@
     if (question.answers.length) {
       const labels = question.answers.map(position => question.choices[position - 1].label);
       panel.append(element('div', 'answer-summary', `${question.status === 'review' ? '原文で該当する候補' : '正解の選択肢'} ${labels.join('・')}`));
+      if (lesson.quoteAnswer) {
+        for (const answer of question.answers) {
+          const { label, body } = question.choices[answer - 1];
+          const correctChoice = element('div', 'lesson-answer');
+          correctChoice.append(element('strong', '', label));
+          const wording = element('span');
+          renderSource(wording, body);
+          correctChoice.append(wording);
+          panel.append(correctChoice);
+        }
+      }
     }
-    if (result !== 'seen') panel.append(element('h3', '', '解説'));
-    panel.append(element('p', '', question.explanation));
-    if (question.detail) panel.append(element('p', 'explanation-detail', question.detail));
-    if (question.diagram) panel.append(diagram(question));
-    const source = element('a', 'official-source');
-    source.href = question.link || `https://trailhead.salesforce.com/content/learn/modules/platform-developer-i-certification-prep-${categories[question.category].source}`;
-    source.target = '_blank';
-    source.rel = 'noopener noreferrer';
-    source.append(question.link ? '公式資料を読む' : 'この分野の Trailhead', icon('link'));
-    panel.append(source);
+
+    if (lesson.primer) {
+      const section = lessonSection('初心者向け解説');
+      section.append(element('p', '', lesson.primer));
+      if (lesson.comparison) section.append(lessonTable(lesson.comparison));
+      panel.append(section);
+    }
+
+    const reason = lessonSection(question.status ? '判断の理由' : '正解の理由');
+    reason.append(element('p', '', lesson.why ?? question.explanation));
+    panel.append(reason);
+
+    const example = lessonSection('具体例・補足');
+    example.append(element('p', 'explanation-detail', lesson.example ?? question.detail));
+    if (lesson.exampleTable) example.append(lessonTable(lesson.exampleTable));
+    if (lesson.code) {
+      const code = element('pre', 'source-code');
+      code.append(element('code', '', lesson.code));
+      example.append(element('p', 'lesson-code-label', lesson.codeLabel), code);
+    }
+    if (lesson.syntax) example.append(lessonTable(lesson.syntax));
+    if (lesson.caution) example.append(element('p', 'lesson-caution', lesson.caution));
+    if (question.diagram && !lesson.exampleTable) example.append(diagram(question));
+    panel.append(example);
+
+    if (question.choices.length) panel.append(choiceReview(question, lesson));
+    const takeaway = lessonSection('試験で覚えるポイント');
+    takeaway.append(element('p', 'lesson-takeaway', question.takeaway));
+    if (lesson.cues) takeaway.append(lessonTable(lesson.cues));
+    panel.append(takeaway);
+
+    const reading = element('div', 'official-reading');
+    const references = lesson.reading ?? [{
+      label: question.link ? '公式資料を読む' : 'この分野の Trailhead',
+      href: question.link || `https://trailhead.salesforce.com/content/learn/modules/platform-developer-i-certification-prep-${categories[question.category].source}`,
+    }];
+    for (const { label, href } of references) {
+      const source = element('a', 'official-source');
+      source.href = href;
+      source.target = '_blank';
+      source.rel = 'noopener noreferrer';
+      source.append(label, icon('link'));
+      reading.append(source);
+    }
+    panel.append(reading);
     return panel;
+  }
+
+  function lessonSection(title) {
+    const section = element('section', 'lesson-section');
+    section.append(element('h4', '', title));
+    return section;
+  }
+
+  function lessonTable({ caption, columns, rows }) {
+    const wrap = element('div', 'lesson-table-wrap');
+    if (columns.length > 3) {
+      wrap.tabIndex = 0;
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', caption);
+    }
+    const table = element('table', `lesson-table${columns.length > 3 ? ' lesson-table-wide' : ''}`);
+    const head = element('thead');
+    const headers = element('tr');
+    for (const column of columns) {
+      const cell = element('th', '', column);
+      cell.scope = 'col';
+      headers.append(cell);
+    }
+    head.append(headers);
+    const body = element('tbody');
+    for (const [label, ...values] of rows) {
+      const row = element('tr');
+      const heading = element('th', '', label);
+      heading.scope = 'row';
+      row.append(heading, ...values.map(value => element('td', '', value)));
+      body.append(row);
+    }
+    table.append(element('caption', '', caption), head, body);
+    wrap.append(table);
+    return wrap;
+  }
+
+  function choiceReview(question, { options, optionsNote }) {
+    const section = lessonSection(options ? '各選択肢の解説' : '選択肢の判定');
+    const review = element('ul', options ? 'lesson-option-list' : 'lesson-verdicts');
+    question.choices.forEach(({ label }, index) => {
+      const isAnswer = question.answers.includes(index + 1);
+      const option = options?.[index];
+      let verdict = '対象外';
+      if (question.status) verdict = isAnswer ? '想定候補' : '参照';
+      else if (isAnswer) verdict = '正解';
+      if (option?.verdict) verdict = option.verdict;
+
+      const item = element('li');
+      const badge = element('span', `lesson-verdict${isAnswer ? ' is-answer' : ''}`);
+      badge.append(element('strong', '', label), element('span', '', verdict));
+      if (state.selection.has(index + 1)) badge.append(element('span', 'lesson-picked', '選択済み'));
+      item.append(badge);
+      if (option) item.append(element('p', '', option.reason));
+      review.append(item);
+    });
+    section.append(review);
+    if (optionsNote) section.append(element('p', 'lesson-caution', optionsNote));
+    return section;
   }
 
   function buildPractice() {
