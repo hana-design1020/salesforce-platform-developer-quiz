@@ -13,6 +13,7 @@
     saved: { name: 'ブックマーク', icon: 'bookmark' },
     wrong: { name: '間違えた問題', icon: 'redo' },
     fresh: { name: '未学習', icon: 'circle' },
+    mastered: { name: '完璧', icon: 'star' },
   };
   const statusNames = { correct: '正解', wrong: '不正解', seen: '解説済み' };
   const diagramDefinitions = {
@@ -60,6 +61,7 @@
   const session = readSession(saved.session, firstCategory, firstId);
   const state = {
     view: 'practice', category: firstCategory, id: firstId, session,
+    mastered: new Set(Array.isArray(saved.mastered) ? saved.mastered.filter(id => byId.has(id)) : []),
     history: saved.history, bookmarks: new Set(saved.bookmarks), ...readAnswer(firstId, saved),
     bankCategory: firstCategory, filter: session && session.kind !== 'drill' ? session.kind : 'all',
     search: session?.search ?? '', page: 0, large: saved.large === true,
@@ -91,6 +93,7 @@
   }
   for (const button of document.querySelectorAll('.shuffle-button')) button.addEventListener('click', startDrill);
   render();
+  save();
 
   function element(tag, className = '', text) {
     const node = document.createElement(tag);
@@ -169,13 +172,49 @@
     return question.answers.every(answer => selection.has(answer)) ? 'correct' : 'wrong';
   }
 
+  // Keep storage and scoring in original, one-based choice positions.
+  function choiceOrder(question, data) {
+    const ids = question.choices.map((_, i) => i + 1);
+    const prior = data?.order;
+    if (Array.isArray(prior) && prior.length === ids.length && new Set(prior).size === ids.length &&
+        prior.every(id => ids.includes(id))) return prior;
+    // A pending attempt from a previous version had the original order.
+    if (data?.selection?.length || data?.result) return ids;
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+    }
+    return ids;
+  }
+
+  function displayQuestion(source, order) {
+    const choices = order.map((original, i) => ({
+      original, label: source.choices[i].label, body: source.choices[original - 1].body,
+    }));
+    const answers = source.answers.map(id => order.indexOf(id) + 1).sort((a, b) => a - b);
+    // Only explanatory prose uses isolated letters as choice references.
+    // Leave the prompt, examples, code and verbatim source untouched.
+    const relabel = text => text?.replace(/(^|[。 ])([A-H])(?= )/g, (full, prefix, letter) => {
+      const position = order.indexOf(letter.charCodeAt(0) - 64);
+      return position === -1 ? full : prefix + choices[position].label;
+    });
+    const lesson = source.lesson && { ...source.lesson, optionsNote: relabel(source.lesson.optionsNote) };
+    if (lesson?.options) {
+      lesson.options = order.map(id => {
+        const option = source.lesson.options[id - 1];
+        return { ...option, reason: relabel(option.reason) };
+      });
+    }
+    return { ...source, choices, answers, lesson, explanation: relabel(source.explanation) };
+  }
+
   function readAnswer(id, data = {}) {
     const question = byId.get(id);
     const choices = Array.isArray(data?.selection) ? data.selection : [];
     const selection = new Set(choices.filter(n => Number.isInteger(n) && n > 0 && n <= question.offsets.length));
     if (canGrade(question) && question.answers.length === 1 && selection.size > 1) selection.clear();
     const result = data?.result && data.result === mark(question, selection) ? data.result : '';
-    return { selection, result };
+    return { selection, result, order: choiceOrder(question, data) };
   }
 
   function readSession(data, category, current) {
@@ -183,11 +222,12 @@
         data.ids.some(id => !validId(id, category)) || new Set(data.ids).size !== data.ids.length) return null;
     const { kind, ids, origin } = data;
     if (!validId(origin?.id, origin?.category) || !Object.hasOwn(categories, origin.category)) return null;
-    if (kind === 'drill' && ids.length === 10 && ids.every(id => canGrade(byId.get(id)))) {
+    if (kind === 'drill' && ids.length <= 10 && ids.every(id => canGrade(byId.get(id)))) {
       const results = {};
       for (const id of ids) {
-        const { selection, result } = readAnswer(id, data.results?.[id]);
-        if (result) results[id] = { selection: [...selection], result };
+        if (!data.results?.[id]) continue;
+        const { selection, result, order } = readAnswer(id, data.results[id]);
+        if (result) results[id] = { selection: [...selection], result, order };
       }
       return { kind, ids, origin, results, finished: data.finished === true && Object.keys(results).length === ids.length };
     }
@@ -196,7 +236,7 @@
   }
 
   function currentAnswer() {
-    return { selection: [...state.selection], result: state.result };
+    return { selection: [...state.selection], result: state.result, order: state.order };
   }
 
   function origin() {
@@ -206,7 +246,7 @@
   function save() {
     try {
       const { id, category, history, bookmarks, session, large } = state;
-      localStorage.setItem(key, JSON.stringify({ id, category, history, bookmarks: [...bookmarks], session, large, ...currentAnswer() }));
+      localStorage.setItem(key, JSON.stringify({ id, category, history, bookmarks: [...bookmarks], mastered: [...state.mastered], session, large, ...currentAnswer() }));
     } catch {
       document.querySelector('.site-footer span').textContent = 'このブラウザでは学習記録を保存できません。';
     }
@@ -231,6 +271,8 @@
   }
 
   function matchesFilter(question, filter) {
+    if (filter === 'mastered') return state.mastered.has(question.id);
+    if (state.mastered.has(question.id)) return false;
     if (filter === 'saved') return state.bookmarks.has(question.id);
     if (filter === 'wrong') return state.history[question.id] === 'wrong';
     if (filter === 'fresh') return !state.history[question.id];
@@ -238,8 +280,13 @@
   }
 
   function setQuestion(id, answer) {
+    const retry = state.id === id && state.result && !answer;
+    const previousOrder = state.order;
     state.id = id;
     Object.assign(state, readAnswer(id, answer));
+    if (retry && state.order.length > 1 && state.order.every((n, i) => n === previousOrder[i])) {
+      state.order.push(state.order.shift());
+    }
     save();
   }
 
@@ -267,8 +314,8 @@
     state.page = 0;
     state.search = '';
     state.view = 'practice';
-    const deck = categoryDeck();
-    if (!validId(state.id, category)) setQuestion((deck.find(question => !state.history[question.id]) ?? deck[0]).id);
+    const deck = categoryDeck().filter(q => !state.mastered.has(q.id));
+    if (!validId(state.id, category)) setQuestion((deck.find(question => !state.history[question.id]) ?? deck[0] ?? categoryDeck()[0]).id);
     save();
     render();
     focusTitle();
@@ -297,13 +344,18 @@
     if (content.getBoundingClientRect().top < 0) content.scrollIntoView({ block: 'start' });
   }
 
+  function drillPool() {
+    return categoryDeck().filter(q => canGrade(q) && !state.mastered.has(q.id));
+  }
+
   function startDrill() {
     if (state.session?.kind === 'drill' && !state.session.finished) {
       openView('practice');
       return;
     }
-    const pool = categoryDeck().filter(canGrade).map(q => q.id);
-    const ids = Array.from({ length: 10 }, () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    const pool = drillPool().map(q => q.id);
+    if (!pool.length) return;
+    const ids = Array.from({ length: Math.min(10, pool.length) }, () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
     state.session = { kind: 'drill', ids, origin: origin(), results: {}, finished: false };
     state.category = activeCategory();
     openQuestion(ids[0]);
@@ -323,8 +375,8 @@
     const { kind, ids } = state.session;
     const bar = element('div', 'session-bar');
     const name = element('span');
-    const mode = kind === 'drill' ? '10問練習' : kind === 'all' ? '検索結果' : filters[kind].name;
-    name.append(icon(kind === 'drill' ? 'shuffle' : filters[kind].icon ?? 'search'), mode + '  ·  ' + (ids.indexOf(state.id) + 1) + ' / ' + ids.length);
+    const mode = kind === 'drill' ? `${ids.length}問練習` : kind === 'all' ? '検索結果' : filters[kind].name;
+    name.append(icon(kind === 'drill' ? 'shuffle' : filters[kind].icon ?? 'search'), mode);
     bar.append(name, makeButton('元の演習に戻る', returnToPractice, 'text-button', 'left'));
     return bar;
   }
@@ -354,15 +406,18 @@
       else button.removeAttribute('aria-current');
     }
     categorySelect.value = activeCategory();
+    const drillSize = Math.min(10, drillPool().length);
     for (const button of document.querySelectorAll('.shuffle-button')) {
       const ongoing = state.session?.kind === 'drill' && !state.session.finished;
       button.hidden = ongoing && state.view === 'practice';
-      button.lastChild.textContent = ongoing ? '10問練習に戻る' : button.closest('.sidebar') ? 'ランダムに10問練習' : '10問練習';
+      button.disabled = !ongoing && !drillSize;
+      button.lastChild.textContent = ongoing ? `${state.session.ids.length}問練習に戻る`
+        : !drillSize ? '練習対象なし' : (button.closest('.sidebar') ? 'ランダムに' : '') + drillSize + '問練習';
     }
     const categoriesLive = document.querySelector('#categories');
     const reviewLive = document.querySelector('#review-links');
     categoriesLive.replaceChildren(...Object.entries(categories).map(([value, info]) => {
-      const count = value === 'all' ? questions.length : questions.filter(question => question.category === value).length;
+      const count = categoryDeck(value).filter(q => !state.mastered.has(q.id)).length;
       return sideButton(info.name, info.icon, count, activeCategory() === value, () => openCategory(value), `tone-${value}`);
     }));
     const deck = categoryDeck();
@@ -370,7 +425,7 @@
       const count = deck.filter(question => matchesFilter(question, value)).length;
       return sideButton(info.name, info.icon, count, state.view === 'bank' && state.filter === value, () => openFilter(value));
     }));
-    const studied = Object.keys(state.history).length;
+    const studied = questions.filter(q => state.history[q.id] || state.mastered.has(q.id)).length;
     const percent = studied * 100 / questions.length;
     const countLabel = document.querySelector('#hero-count');
     countLabel.replaceChildren(`${studied} `, element('small', '', `/ ${questions.length} 問`));
@@ -379,12 +434,60 @@
     document.querySelector('.hero-progress').setAttribute('aria-label', `学習記録を開く。${questions.length}問中${studied}問学習済み`);
   }
 
-  function render() {
+  function render(keepCurrent = false) {
+    // Allow finishing the current explanation after marking it. A fresh visit skips it.
+    if (state.view === 'practice' && !keepCurrent && !state.session?.finished && state.mastered.has(state.id)) {
+      const session = state.session;
+      const ids = session?.ids ?? categoryDeck().map(q => q.id);
+      const after = ids.indexOf(state.id) + 1;
+      const remaining = ids.slice(after).concat(ids.slice(0, after)).filter(id => !state.mastered.has(id));
+      if (session?.kind === 'drill' && session.ids.every(id => session.results[id])) {
+        session.finished = true;
+        save();
+      } else if (remaining.length) {
+        const next = remaining.find(id => !session?.results?.[id]) ?? remaining[0];
+        setQuestion(next, session?.results?.[next]);
+      }
+    }
     updateFrame();
     if (state.view === 'bank') content.replaceChildren(buildBank());
     else if (state.view === 'progress') content.replaceChildren(buildProgress());
     else if (state.session?.finished) content.replaceChildren(buildSummary());
-    else content.replaceChildren(buildPractice());
+    else content.replaceChildren(buildPractice(keepCurrent));
+  }
+
+  function masteryButton(id) {
+    const button = makeButton('', () => {
+      const enabled = !state.mastered.has(id);
+      if (enabled) state.mastered.add(id);
+      else state.mastered.delete(id);
+      save();
+      updateFrame();
+      for (const control of content.querySelectorAll('.master-button')) update(control);
+      const note = content.querySelector('.master-note');
+      note.hidden = !enabled;
+      const retry = content.querySelector('.retry');
+      if (retry) retry.hidden = enabled;
+      announce(enabled ? '完璧に設定しました。次回から出題しません。' : '完璧を解除しました。');
+    }, 'master-button');
+    function update(control) {
+      const enabled = state.mastered.has(id);
+      control.replaceChildren(icon('star'), enabled ? '完璧済み' : '完璧');
+      control.setAttribute('aria-pressed', String(enabled));
+      control.title = enabled ? '完璧を解除して出題に戻す' : '完璧にして次回から出題しない';
+    }
+    update(button);
+    return button;
+  }
+
+  function emptyPractice() {
+    const card = element('section', 'panel empty finished');
+    card.append(element('h2', 'panel-title', 'この範囲はすべて完璧です'),
+      element('p', '', '「完璧」の一覧から、もう一度解きたい問題を出題に戻せます。'));
+    if (state.session) card.append(makeButton('元の演習に戻る', returnToPractice, 'button primary', 'practice'));
+    else if (state.category !== 'all') card.append(makeButton('すべての分野へ', () => openCategory('all'), 'button primary', 'grid'));
+    card.append(makeButton('完璧の一覧を開く', () => openFilter('mastered'), 'button', 'star'));
+    return card;
   }
 
   function bookmark(question, onChange) {
@@ -489,12 +592,12 @@
     verdict.append(title);
     panel.append(verdict);
     if (result !== 'correct' && state.selection.size) {
-      const selectedLabels = question.choices.filter((_, index) => state.selection.has(index + 1)).map(choice => choice.label);
+      const selectedLabels = question.choices.filter(choice => state.selection.has(choice.original)).map(choice => choice.label);
       verdict.append(element('div', 'answer-summary', `あなたの選択　${selectedLabels.join('・')}`));
     }
     if (question.answers.length) {
       const labels = question.answers.map(position => question.choices[position - 1].label);
-      verdict.append(element('div', 'answer-summary', `${question.status === 'review' ? '原文で該当する候補' : '正解の選択肢'}　${labels.join('・')}`));
+      verdict.append(element('div', 'answer-summary', `${question.status === 'review' ? '該当する候補' : '正解の選択肢'}　${labels.join('・')}`));
       if (canGrade(question) || lesson.quoteAnswer) {
         for (const answer of question.answers) {
           const { label, body } = question.choices[answer - 1];
@@ -508,6 +611,7 @@
       }
     }
 
+    verdict.append(masteryButton(question.id));
     if (lesson.primer) {
       const section = lessonSection('初心者向け解説');
       section.append(element('p', '', lesson.primer));
@@ -606,7 +710,7 @@
       const item = element('li');
       const badge = element('span', `lesson-verdict${isAnswer ? ' is-answer' : ''}`);
       badge.append(element('strong', '', label), element('span', '', verdict));
-      if (state.selection.has(index + 1)) badge.append(element('span', 'lesson-picked', '選択済み'));
+      if (state.selection.has(question.choices[index].original)) badge.append(element('span', 'lesson-picked', '選択済み'));
       item.append(badge);
       if (option) item.append(element('p', '', option.reason));
       review.append(item);
@@ -616,12 +720,15 @@
     return section;
   }
 
-  function buildPractice() {
-    const deck = state.session?.ids ?? categoryDeck().map(question => question.id);
+  function buildPractice(keepCurrent) {
+    const ids = state.session?.ids ?? categoryDeck().map(question => question.id);
+    const deck = ids.filter(id => !state.mastered.has(id) || (keepCurrent && id === state.id));
+    if (!deck.length) return emptyPractice();
     const drill = state.session?.kind === 'drill' ? state.session : null;
-    if (!deck.includes(state.id)) setQuestion(deck[0]);
+    if (!deck.includes(state.id)) setQuestion(deck[0], drill?.results[deck[0]]);
     const position = deck.indexOf(state.id);
-    const question = byId.get(state.id);
+    const source = byId.get(state.id);
+    const question = displayQuestion(source, state.order);
     const gradeable = canGrade(question);
     const selectable = question.choices.length > 0;
     const multi = !gradeable || question.answers.length > 1;
@@ -630,11 +737,16 @@
     const head = element('header', 'question-head');
     const meta = element('div', 'question-meta');
     meta.append(element('span', 'question-id', `Q.${number(question.id)}`), categoryTag(question.category));
-    head.append(meta, bookmark(question), showOriginal(question));
+    const controls = element('div', 'question-tools');
+    if (!drill || state.result) controls.append(masteryButton(question.id));
+    controls.append(bookmark(question));
+    head.append(meta, controls, showOriginal(question));
+    const note = element('p', 'master-note', '次回から出題しません。「完璧済み」を押すと解除できます。');
+    note.hidden = !state.mastered.has(question.id);
     const stem = element('h2', 'question-stem');
     if (question.stem) renderSource(stem, question.stem);
     else stem.textContent = '原文に収録された選択肢';
-    card.append(head, stem);
+    card.append(head, note, stem);
 
     if (question.status) {
       const alert = element('p', 'alert');
@@ -647,12 +759,12 @@
     count.setAttribute('aria-live', 'polite');
     const submit = makeButton(gradeable ? '解答する' : '解説を読む', () => {
       if (gradeable && state.selection.size !== question.answers.length) return;
-      state.result = mark(question, state.selection);
+      state.result = mark(source, state.selection);
       state.history[question.id] = state.result;
       if (drill) drill.results[question.id] = currentAnswer();
       save();
       const keepOpen = card.querySelector('.source-details').open;
-      render();
+      render(true);
       if (keepOpen) content.querySelector('.source-details').open = true;
       showFeedback();
     }, 'button primary', gradeable ? 'check' : 'tip');
@@ -684,8 +796,7 @@
       else legend.append(makeButton('解説へ', showFeedback, 'text-button', 'down'));
       field.append(legend);
       const list = element('div', 'choice-list');
-      question.choices.forEach(({ label, body }, index) => {
-        const option = index + 1;
+      question.choices.forEach(({ label, body, original: option }) => {
         const row = element(selectable ? 'label' : 'div', 'choice-row');
         if (selectable) {
           const input = element('input', 'sr-only');
@@ -706,7 +817,7 @@
         renderSource(choice, body);
         row.append(element('span', 'choice-marker', label), choice);
         if (state.result && gradeable) {
-          const correct = question.answers.includes(option);
+          const correct = source.answers.includes(option);
           const chosenWrong = state.selection.has(option) && !correct;
           if (correct || chosenWrong) {
             row.classList.add(correct ? 'is-correct' : 'is-incorrect');
@@ -740,8 +851,10 @@
     next.title = '次の問題';
     next.append(icon('right'));
     next.disabled = position >= deck.length - 1;
-    const counter = element('span', 'position', `${position + 1} / ${deck.length}`);
-    counter.setAttribute('aria-label', `${deck.length}問中${position + 1}問目`);
+    const step = (drill?.ids ?? deck).indexOf(state.id) + 1;
+    const total = drill?.ids.length ?? deck.length;
+    const counter = element('span', 'position', `${step} / ${total}`);
+    counter.setAttribute('aria-label', `${total}問中${step}問目`);
     buttons.append(prev, counter);
     actions.append(buttons);
     if (!state.result) {
@@ -752,9 +865,10 @@
       if (selectable && !drill) {
         const retry = makeButton('もう一度解く', () => openQuestion(question.id), 'button retry', 'redo');
         retry.title = 'もう一度解く';
+        retry.hidden = state.mastered.has(question.id);
         buttons.append(retry);
       }
-      if (drill && (next.disabled || Object.keys(drill.results).length === deck.length)) {
+      if (drill && (next.disabled || Object.keys(drill.results).length === drill.ids.length)) {
         const pending = deck.find(id => !drill.results[id]);
         actions.append(makeButton(pending ? '未解答へ' : '結果を見る', () => {
           if (pending) return openQuestion(pending);
@@ -781,11 +895,12 @@
     const { ids, results } = state.session;
     const right = ids.filter(id => results[id].result === 'correct').length;
     const card = element('section', 'panel');
-    const heading = element('h2', 'panel-title', '10問練習の結果');
+    const heading = element('h2', 'panel-title', `${ids.length}問練習の結果`);
     card.append(heading, element('p', 'score', `${ids.length}問中${right}問正解`));
     const actions = element('div', 'progress-actions');
-    actions.append(makeButton('元の演習に戻る', returnToPractice, 'button primary', 'practice'),
-      makeButton('新しく10問練習', startDrill, 'button', 'shuffle'));
+    actions.append(makeButton('元の演習に戻る', returnToPractice, 'button primary', 'practice'));
+    const available = Math.min(10, drillPool().length);
+    if (available) actions.append(makeButton(`新しく${available}問練習`, startDrill, 'button', 'shuffle'));
     card.append(actions, element('h3', 'progress-heading', '解答と解説を振り返る'));
     const list = element('div', 'bank-list');
     for (const id of ids) {
@@ -794,7 +909,8 @@
         state.session.finished = false;
         openQuestion(id, results[id]);
       }, 'bank-open');
-      button.append(element('span', 'question-id', `Q.${number(id)}`), element('span', 'bank-title', byId.get(id).preview), element('span', `state-tag ${outcome}`, statusNames[outcome]));
+      button.disabled = state.mastered.has(id);
+      button.append(element('span', 'question-id', `Q.${number(id)}`), element('span', 'bank-title', byId.get(id).preview), element('span', `state-tag ${outcome}`, statusNames[outcome] + (button.disabled ? '・完璧' : '')));
       list.append(button);
     }
     card.append(list);
@@ -804,6 +920,7 @@
   function buildBank() {
     const card = element('section', 'panel');
     card.append(element('h2', 'panel-title', '問題一覧'));
+    if (state.filter === 'mastered') card.append(element('p', 'stats-note', '「出題に戻す」で完璧を解除できます。学習記録は残ります。'));
     const controls = element('div', 'bank-controls');
     const searchLabel = element('label', 'search-label');
     const searchWrap = element('div', 'search-wrap');
@@ -836,8 +953,8 @@
     filter.addEventListener('change', () => {
       state.filter = filter.value;
       state.page = 0;
-      updateFrame();
-      renderResults();
+      render();
+      content.querySelector('.filter-label select').focus({ preventScroll: true });
     });
 
     function renderResults() {
@@ -856,12 +973,29 @@
       }
       results.replaceChildren(count);
       if (!deck.length) {
-        results.append(element('p', 'empty', '条件に一致する問題はありません。'));
+        results.append(element('p', 'empty', state.filter === 'mastered' && !query ? 'この分野に完璧の問題はありません。' : '条件に一致する問題はありません。'));
+        if (state.filter !== 'mastered' && categoryDeck().some(q => state.mastered.has(q.id))) {
+          results.append(makeButton('完璧の一覧を開く', () => openFilter('mastered'), 'button', 'star'));
+        }
         return;
       }
       const list = element('div', 'bank-list');
       for (const question of deck.slice(start * pageSize, (start + 1) * pageSize)) {
         const row = element('div', 'bank-row');
+        if (state.filter === 'mastered') {
+          const info = element('div', 'master-info');
+          info.append(element('span', 'question-id', `Q.${number(question.id)}`), element('span', 'bank-title', question.preview), showOriginal(question));
+          row.append(info, makeButton('出題に戻す', () => {
+            state.mastered.delete(question.id);
+            save();
+            updateFrame();
+            renderResults();
+            announce(`問題 ${number(question.id)} を出題に戻しました`);
+            (results.querySelector('.restore-button') ?? filter).focus({ preventScroll: true });
+          }, 'button restore-button', 'redo'));
+          list.append(row);
+          continue;
+        }
         const open = makeButton('', () => {
           const filtered = state.filter !== 'all' || (query && deck.length > 1);
           state.session = filtered ? { ids: deck.map(item => item.id), origin: origin(), kind: state.filter, search: state.search } : null;
@@ -911,17 +1045,21 @@
     const wrong = outcomes.filter(outcome => outcome === 'wrong').length;
     const accuracy = percentage(right, right + wrong);
     const stats = element('div', 'stat-grid');
-    for (const [label, value] of [['学習済み', `${outcomes.length}問`], ['正答率', accuracy], ['不正解', `${wrong}問`]]) {
+    const studied = questions.filter(q => state.history[q.id] || state.mastered.has(q.id)).length;
+    const toReview = questions.filter(q => matchesFilter(q, 'wrong')).length;
+    for (const [label, value] of [['学習済み', `${studied}問`], ['正答率', accuracy], ['不正解', `${wrong}問`]]) {
       const stat = element('div', 'stat', label);
       stat.append(element('strong', '', value));
       stats.append(stat);
     }
-    card.append(stats, element('p', 'stats-note', '正答率は、自動採点の対象となる問題の直近の解答で計算します。'),
+    card.append(stats, makeButton(`完璧 ${state.mastered.size}問を管理`, () => openFilter('mastered', 'all'), 'text-button master-link', 'star'),
+      element('p', 'stats-note', '完璧にした問題も学習済みに含みます。正答率と不正解数には、各問題の直近の採点結果を使います。'),
       element('h3', 'progress-heading', '分野別の進捗'));
     for (const category of Object.keys(categories).filter(key => key !== 'all')) {
       const deck = questions.filter(question => question.category === category);
-      const done = deck.filter(question => !!state.history[question.id]).length;
+      const done = deck.filter(q => !matchesFilter(q, 'fresh')).length;
       const mistakes = deck.filter(q => state.history[q.id] === 'wrong').length;
+      const reviewCount = deck.filter(q => matchesFilter(q, 'wrong')).length;
       const correct = deck.filter(q => state.history[q.id] === 'correct').length;
       const rate = percentage(correct, mistakes + correct);
       const row = element('div', 'progress-group');
@@ -934,14 +1072,14 @@
       row.append(label, element('span', '', `${done} / ${deck.length} 問`), meter);
       const detail = element('div', 'progress-detail');
       detail.append(element('span', '', `正答率 ${rate}`));
-      if (mistakes) detail.append(makeButton(`不正解 ${mistakes}問を復習`, () => openFilter('wrong', category), 'text-button', 'redo'));
+      if (reviewCount) detail.append(makeButton(`不正解 ${reviewCount}問を復習`, () => openFilter('wrong', category), 'text-button', 'redo'));
       if (done < deck.length) detail.append(makeButton(`未学習 ${deck.length - done}問`, () => openFilter('fresh', category), 'text-button', 'circle'));
       row.append(detail);
       card.append(row);
     }
     const actions = element('div', 'progress-actions');
     const review = makeButton('間違えた問題を確認', () => openFilter('wrong', 'all'), 'button', 'redo');
-    review.disabled = wrong === 0;
+    review.disabled = toReview === 0;
     actions.append(makeButton('続きから解く', () => openView('practice'), 'button primary', 'practice'), review);
     card.append(actions);
     return card;
