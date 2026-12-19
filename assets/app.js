@@ -39,7 +39,17 @@
     content.append(element('p', 'empty', '問題データを読み込めませんでした。index.html と assets フォルダを同じ場所に置いて開いてください。'));
     return;
   }
-  const questions = window.studyQuestions.map(question => {
+  const questions = window.studyQuestions.map(original => {
+    // The overlay can never modify source wording, choices, IDs, scoring, or progress.
+    const patch = window.studyExplanationUpdates?.[original.id];
+    const question = patch ? {
+      ...original,
+      explanation: patch.explanation ?? original.explanation,
+      detail: patch.detail ?? original.detail,
+      takeaway: patch.takeaway ?? original.takeaway,
+      link: patch.link ?? original.link,
+      lesson: { ...original.lesson, ...patch.lesson },
+    } : original;
     const { raw, offsets } = question;
     const stem = raw.slice(0, offsets[0] ?? raw.length).trim();
     const choices = offsets.map((start, index) => {
