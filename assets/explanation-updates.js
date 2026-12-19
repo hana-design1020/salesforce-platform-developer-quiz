@@ -4561,41 +4561,125 @@ window.studyExplanationUpdates = {
     }
   },
   "315": {
-    "explanation": "アプリの既存キーは StandardSetController ですが、10,000件超を全件たどる要件に対し、公式仕様では単一の StandardSetController では足りません。その前提では、必要な分だけ取得して一覧データを transient にする案が妥当です。実装なら、一意に順序付けて前ページ最後のキーの次から LIMIT 件を取得する方法を検討します。",
-    "link": "https://developer.salesforce.com/docs/platform/apex-ref/references/apex-ref/apex-pages-standardsetcontroller.html",
+    "explanation": "画面に50件だけ表示しても、コントローラーの通常の変数に全件を持たせると、その一覧も保存対象になり、容量を超えることがあります。必要なページの分だけ読み込み、次の操作で取り直せる一覧には transient を付けると、取得する件数と保存するデータ量の両方を抑えられます。",
+    "detail": "検索結果が12,000件あり、1ページに50件ずつ表示する場合を考えます。レコードを ID の昇順に並べ、次のページでは前のページの最後の ID より大きいものを同じ順序で50件取得します。検索条件と最後の ID を覚えておけば、前の50件を一覧ごと保存せずに続きが読めます。",
+    "takeaway": "容量のエラーでは、次の操作までどのデータを保存するかを確認します。ページ送りの方法を選ぶときは、最後のレコードまで到達できるかも確認しましょう。",
+    "link": "https://developer.salesforce.com/docs/platform/salesforce-pages-developers-guide/guide/pages-best-practices-perf-view-state.html",
     "lesson": {
-      "primer": "ビューステートは再送信時に画面を復元するための状態です。画面に50行しか出さなくても、Apexが全件を保持して送信すれば状態は膨らみます。",
-      "why": "アプリの既存キーは StandardSetController ですが、10,000件超を全件たどる要件に対し、公式仕様では単一の StandardSetController では足りません。その前提では、必要な分だけ取得して一覧データを transient にする案が妥当です。実装なら、一意に順序付けて前ページ最後のキーの次から LIMIT 件を取得する方法を検討します。",
+      "primer": "この問題では、Visualforce で大量のレコードを扱うときに、画面が保持するデータをどう減らすかを考えます。検索結果の「次へ」を押した後も、入力した検索条件を画面に残したいとします。Visualforce は画面を復元するため、入力値や、画面の処理を担当する Apex コントローラーの変数などを保存します。これがビューステートです。",
+      "comparison": {
+        "caption": "この問題で登場する3つの上限",
+        "columns": [
+          "対象",
+          "上限",
+          "何を数えるか"
+        ],
+        "rows": [
+          [
+            "ビューステート",
+            "170 KB",
+            "画面の復元に使うデータの容量"
+          ],
+          [
+            "StandardSetController",
+            "10,000件",
+            "1つのコントローラーが扱える結果全体の件数"
+          ],
+          [
+            "SOQL の OFFSET",
+            "2,000件",
+            "検索結果の先頭から読み飛ばせる件数"
+          ]
+        ]
+      },
+      "why": "画面に50件だけ表示しても、コントローラーの通常の変数に全件を持たせると、その一覧も保存対象になり、容量を超えることがあります。必要なページの分だけ読み込み、次の操作で取り直せる一覧には transient を付けると、取得する件数と保存するデータ量の両方を抑えられます。",
+      "example": "検索結果が12,000件あり、1ページに50件ずつ表示する場合を考えます。レコードを ID の昇順に並べ、次のページでは前のページの最後の ID より大きいものを同じ順序で50件取得します。検索条件と最後の ID を覚えておけば、前の50件を一覧ごと保存せずに続きが読めます。",
+      "exampleTable": {
+        "caption": "12,000件を50件ずつ順に読む例",
+        "columns": [
+          "画面",
+          "今回取得する範囲",
+          "取得件数"
+        ],
+        "rows": [
+          [
+            "1ページ目",
+            "先頭から50件目まで",
+            "50件"
+          ],
+          [
+            "2ページ目",
+            "51〜100件目",
+            "50件"
+          ],
+          [
+            "201ページ目",
+            "10,001〜10,050件目",
+            "50件"
+          ],
+          [
+            "240ページ目",
+            "11,951〜12,000件目",
+            "50件"
+          ]
+        ]
+      },
+      "codeLabel": "取引先一覧をビューステートの保存対象から外す例",
+      "code": "public transient List<Account> accounts { get; set; }",
+      "syntax": {
+        "caption": "変数の宣言を読み解く",
+        "columns": [
+          "コード",
+          "意味"
+        ],
+        "rows": [
+          [
+            "List<Account>",
+            "複数の取引先レコードを入れるリストの型です。"
+          ],
+          [
+            "accounts",
+            "画面に表示する取引先の一覧を入れるプロパティ名です。"
+          ],
+          [
+            "transient",
+            "この一覧をビューステートに保存しません。次のリクエストでも必要なら、改めて取得します。"
+          ]
+        ]
+      },
+      "caution": "「該当する候補」の StandardSetController は、1ページの表示を50件にしても結果全体の上限が10,000件です。12,000件すべてを順に見るには、上の例のようにデータの取得範囲を分ける必要があります。",
       "options": [
         {
-          "reason": "JavaScript Remoting は画面の状態を抑える選択肢ですが、セット全体を SOQL OFFSET だけで巡回できません。スキップできる行数は最大2,000です。"
+          "verdict": "読み飛ばせる件数に上限",
+          "reason": "JavaScript Remoting はビューステートを送らずに Apex を呼び出せます。ただし、50件ずつの42ページ目には先頭の2,050件を読み飛ばす必要があり、OFFSET の上限2,000件を超えます。"
         },
         {
-          "reason": "ページ送り機能自体はありますが、結果集合は最大10,000件です。10,000件を超える全件を単一の StandardSetController で表示できません。"
+          "verdict": "結果が1万件以内なら有効",
+          "reason": "StandardSetController は検索結果をページに分けて表示できます。10,000件を超える結果を渡すと、QueryLocator では例外が発生し、List では上限を超えた分が切り捨てられます。"
         },
         {
-          "reason": "OffsetController は Salesforce 標準のクラス名ではありません。独自実装には取得方法と上限の検討が必要です。"
+          "verdict": "根拠が不足",
+          "reason": "原文の OffaetController という名前の標準コントローラーは公式資料で確認できません。独自のクラスを想定する場合も、何件ずつ取得し、どこまで保存するかが判断に必要です。"
         },
         {
-          "reason": "必要なページ分だけ取得し、一覧データを transient にしてビューステートに載せない案です。transient の指定だけで取得件数が減るわけではありません。"
+          "verdict": "実装条件を満たせば有効",
+          "reason": "遅延読み込みは、必要になったときに必要な分を取得する方法です。一時的な List を transient として宣言し、次のページを開くたびにその分だけ読み込めば、一覧がビューステートに蓄積するのを防げます。"
         }
       ],
       "reading": [
         {
-          "label": "StandardSetController の10,000件制限",
-          "href": "https://developer.salesforce.com/docs/platform/apex-ref/references/apex-ref/apex-pages-standardsetcontroller.html"
-        },
-        {
-          "label": "ビューステートと transient",
+          "label": "ビューステートの容量と transient",
           "href": "https://developer.salesforce.com/docs/platform/salesforce-pages-developers-guide/guide/pages-best-practices-perf-view-state.html"
         },
         {
-          "label": "SOQL OFFSET の制限",
-          "href": "https://developer.salesforce.com/blogs/2012/06/the-joys-of-soql-pagination"
+          "label": "StandardSetController の件数制限",
+          "href": "https://developer.salesforce.com/docs/platform/apex-ref/references/apex-ref/apex-pages-standardsetcontroller.html"
+        },
+        {
+          "label": "SOQL の OFFSET",
+          "href": "https://developer.salesforce.com/docs/platform/salesforce-soql-sosl/guide/sforce-api-calls-soql-select-offset.html"
         }
-      ],
-      "example": "12,000件を最初に取得して溜める代わりに、1ページ目に50件、次の操作でも次の50件だけを取得します。画面状態には可能な限り検索条件・最後のキーだけを持ちます。",
-      "caution": "既存キーと公式仕様の解釈に不一致があります。採点上の番号と、実装上の判断を分けて確認してください。"
+      ]
     }
   },
   "323": {
@@ -4925,32 +5009,121 @@ window.studyExplanationUpdates = {
     }
   },
   "189": {
-    "explanation": "アプリの従来キーは isInsert と isRunning の2つを候補にしていますが、原文のまま有効なのは if (Trigger.isInsert) だけです。Trigger.isRunning は存在せず、トリガー実行中かを判定する正式名は Trigger.isExecuting です。",
-    "detail": "入力が insert なら if (Trigger.isInsert) { dowork(); }。トリガー経由一般なら if (Trigger.isExecuting) { dowork(); } です。レコードを1件ずつ処理する場合の for (Account row : Trigger.new) とは役割が異なります。",
-    "takeaway": "if の条件は Boolean、拡張 for の左側は反復対象の要素型。",
-    "link": "https://developer.salesforce.com/docs/platform/apex-dev/references/apex-dev/apex-triggers-context-variables.html",
+    "explanation": "原文のまま使えるのは If(Trigger.isInsert) dowork(); です。if は、括弧の中が true のときだけ直後の処理を実行します。Trigger.isInsert は新規登録なら true、更新や削除なら false を返すので、条件に使えます。",
+    "detail": "取引先の新規登録と更新の両方で動くトリガーを考えます。初回のフォロー用の ToDo を作る処理を dowork() にまとめたとします。登録時だけ呼び出せば、後で電話番号を直しても、同じ目的の ToDo を作らずに済みます。",
+    "takeaway": "「登録時だけ実行する」なら if (Trigger.isInsert)、「取引先を1件ずつ取り出す」なら for (Account t : Trigger.new) を使います。トリガーの実行中かを調べる変数は Trigger.isExecuting です。",
+    "link": "https://trailhead.salesforce.com/ja/content/learn/modules/apex_triggers/apex_triggers_intro",
     "lesson": {
-      "why": "アプリの従来キーは isInsert と isRunning の2つを候補にしていますが、原文のまま有効なのは if (Trigger.isInsert) だけです。Trigger.isRunning は存在せず、トリガー実行中かを判定する正式名は Trigger.isExecuting です。",
-      "example": "入力が insert なら if (Trigger.isInsert) { dowork(); }。トリガー経由一般なら if (Trigger.isExecuting) { dowork(); } です。レコードを1件ずつ処理する場合の for (Account row : Trigger.new) とは役割が異なります。",
+      "primer": "この問題では、dowork() を呼び出せる書き方を選びます。トリガーとは、レコードの登録や更新などに応じて自動で動く Apex のプログラムです。何がきっかけで動いたか、どのレコードが対象かは、Salesforce が用意する「コンテキスト変数」でわかります。",
+      "comparison": {
+        "caption": "トリガーから読み取れる情報",
+        "columns": [
+          "変数",
+          "わかること"
+        ],
+        "rows": [
+          [
+            "Trigger.isInsert",
+            "新規登録がきっかけか"
+          ],
+          [
+            "Trigger.isUpdate",
+            "更新がきっかけか"
+          ],
+          [
+            "Trigger.isDelete",
+            "削除がきっかけか"
+          ],
+          [
+            "Trigger.isBefore",
+            "レコードを保存する前の処理か"
+          ],
+          [
+            "Trigger.isAfter",
+            "レコードを保存した後の処理か"
+          ],
+          [
+            "Trigger.isExecuting",
+            "現在トリガーの中で処理しているか"
+          ],
+          [
+            "Trigger.new",
+            "登録や更新の対象となる、新しい状態のレコードの一覧"
+          ]
+        ]
+      },
+      "why": "原文のまま使えるのは If(Trigger.isInsert) dowork(); です。if は、括弧の中が true のときだけ直後の処理を実行します。Trigger.isInsert は新規登録なら true、更新や削除なら false を返すので、条件に使えます。",
+      "example": "取引先の新規登録と更新の両方で動くトリガーを考えます。初回のフォロー用の ToDo を作る処理を dowork() にまとめたとします。登録時だけ呼び出せば、後で電話番号を直しても、同じ目的の ToDo を作らずに済みます。",
+      "exampleTable": {
+        "caption": "同じ if 文を操作ごとに読み解く",
+        "columns": [
+          "取引先への操作",
+          "Trigger.isInsert",
+          "dowork()"
+        ],
+        "rows": [
+          [
+            "新しく登録する",
+            "true",
+            "呼び出す"
+          ],
+          [
+            "電話番号を更新する",
+            "false",
+            "呼び出さない"
+          ]
+        ]
+      },
+      "codeLabel": "新規登録の場合だけ実行する例（波括弧で処理の範囲を示しています）",
+      "code": "if (Trigger.isInsert) {\n    dowork();\n}",
+      "syntax": {
+        "caption": "if と for の括弧の読み方",
+        "columns": [
+          "書き方",
+          "意味"
+        ],
+        "rows": [
+          [
+            "if (Trigger.isInsert)",
+            "条件を調べます。結果は true または false のどちらかです。"
+          ],
+          [
+            "for (Account t : Trigger.new)",
+            "取引先の一覧から1件ずつ取り出し、そのレコードをループ内で t と呼びます。"
+          ]
+        ]
+      },
+      "caution": "「該当する候補」に含まれる Trigger.isRunning は、Apex のトリガーで使える変数名ではありません。正式な Trigger.isExecuting は、更新で動いたトリガーの中でも true になります。",
       "options": [
         {
-          "reason": "Trigger.isInsert はフラグで、for の要素型にはなりません。"
+          "verdict": "型の指定に誤り",
+          "reason": "For(Trigger.isInsert t: Trigger.new) の t の前には、1件分のレコードの型が必要です。取引先なら Account と書きます。Trigger.isInsert は真偽値を返すため、この位置には使えません。"
         },
         {
-          "reason": "実在する Boolean フラグを if に渡すため、insert のトリガーだけで呼び出せます。"
+          "verdict": "原文のまま有効",
+          "reason": "If(Trigger.isInsert) は新規登録かどうかを調べます。条件の後に続く文が dowork(); の1つだけなので、原文のように波括弧を省略できます。"
         },
         {
-          "reason": "原文では不正です。isRunning ではなく isExecuting に置き換える必要があります。",
-          "verdict": "原文のままでは無効"
+          "verdict": "変数名に誤り",
+          "reason": "If(Trigger.isRunning) は、条件として指定した変数が存在しないためコンパイルできません。トリガーの実行中かを調べる場合は If(Trigger.isExecuting) と書けます。"
         },
         {
-          "reason": "isRunning 自体が存在せず、実在するフラグに直しても for の要素型にはなりません。"
+          "verdict": "変数名と型に誤り",
+          "reason": "For(Trigger.isRunning t: Trigger.new) には2つの問題があります。isRunning は存在せず、isExecuting に直しても真偽値を返すため、t の型を指定できません。"
         }
       ],
       "reading": [
         {
-          "label": "Salesforce公式リファレンス",
-          "href": "https://developer.salesforce.com/docs/platform/apex-dev/references/apex-dev/apex-triggers-context-variables.html"
+          "label": "Trailhead｜トリガーとコンテキスト変数",
+          "href": "https://trailhead.salesforce.com/ja/content/learn/modules/apex_triggers/apex_triggers_intro"
+        },
+        {
+          "label": "Trailhead｜複数のレコードを処理する例",
+          "href": "https://trailhead.salesforce.com/content/learn/modules/apex_triggers/apex_triggers_bulk"
+        },
+        {
+          "label": "Apex の条件分岐と繰り返し",
+          "href": "https://developer.salesforce.com/docs/platform/apex-dev/references/apex-dev/apex-qs-core-concepts.html"
         }
       ]
     }
